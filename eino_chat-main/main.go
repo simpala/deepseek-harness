@@ -34,22 +34,32 @@ func main() {
 		os.Exit(1)
 	}
 
+	todoStore := tools.NewTodoStore(false)
+	cliHandler := tools.NewCLIQuestionHandler(os.Stdin, os.Stdout)
+
+	chatState := &state.ChatState{
+		BaseURL:         "http://localhost:8080/v1",
+		SystemPrompt:    state.DefaultSystemPrompt,
+		LLMDir:          defaultLLMDir,
+		HistoryEnabled: true,
+		ToolsEnabled:    true,
+		ToolsDebug:      true,
+		TodoStore:       todoStore,
+		QuestionHandler: cliHandler,
+	}
+
 	// Initialize tool registry
-	registry, err := tools.NewRegistry(rootCtx, defaultLLMDir)
+	registry, err := tools.NewRegistry(rootCtx, defaultLLMDir, todoStore, cliHandler, chatState)
 	if err != nil {
 		fmt.Printf("Failed to initialize tools: %v\n", err)
 		os.Exit(1)
 	}
 
-	chatState := &state.ChatState{
-		BaseURL:        "http://localhost:8080/v1",
-		SystemPrompt:   state.DefaultSystemPrompt,
-		LLMDir:         defaultLLMDir,
-		HistoryEnabled: true,
-		ToolsEnabled:   true,
-		ToolsDebug:     true,
-		ToolRegistry:   registry,
-	}
+	chatState.ToolRegistry = registry
+
+	todoStore.SetOnUpdate(func() {
+		chatState.InitAgent(context.Background())
+	})
 
 	// Load initial model
 	if err := chatState.LoadModel(rootCtx); err != nil {

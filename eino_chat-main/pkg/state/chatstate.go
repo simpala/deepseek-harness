@@ -10,7 +10,6 @@ import (
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/adk/middlewares/filesystem"
 	"github.com/cloudwego/eino/adk/middlewares/patchtoolcalls"
-	"github.com/cloudwego/eino/adk/middlewares/plantask"
 	"github.com/cloudwego/eino/adk/middlewares/reduction"
 	"github.com/cloudwego/eino/adk/middlewares/skill"
 	"github.com/cloudwego/eino/adk/middlewares/summarization"
@@ -23,6 +22,8 @@ import (
 )
 
 const DefaultSystemPrompt = "You are a helpful assistant."
+
+const PlanModePolicy = "You are in PLAN MODE. In plan mode, you should explore the codebase, read relevant files, and carefully design a complete plan before taking any action. Once your plan is ready, invoke the exit_plan_mode tool to present your complete plan in markdown for user review. Do not make edits or mutate files while in plan mode."
 
 type ChatState struct {
 	ModelName         string
@@ -38,6 +39,32 @@ type ChatState struct {
 	ToolsDebug        bool
 	ToolRegistry      *tools.Registry
 	Agent             adk.Agent
+	TodoStore         *tools.TodoStore
+	QuestionHandler   tools.UserQuestionHandler
+	PlanMode          bool
+}
+
+func (s *ChatState) IsPlanMode() bool {
+	return s.PlanMode
+}
+
+func (s *ChatState) SetPlanMode(active bool) {
+	s.PlanMode = active
+	s.InitAgent(context.Background())
+}
+
+func (s *ChatState) GetEffectiveSystemPrompt(ctx context.Context) string {
+	base := s.SystemPrompt
+	if s.PlanMode {
+		base += "\n\n" + PlanModePolicy
+	}
+	if s.TodoStore != nil {
+		taskList := s.TodoStore.FormatTaskList()
+		if taskList != "" {
+			base += "\n" + taskList
+		}
+	}
+	return base
 }
 
 func (s *ChatState) LoadModel(ctx context.Context) error {
@@ -85,7 +112,8 @@ func (s *ChatState) InitAgent(ctx context.Context) error {
 				toolInfos = append(toolInfos, info)
 			}
 		}
-		config.Instruction = prompts.BuildSystemPromptWithTools(s.SystemPrompt, toolInfos)
+		effectivePrompt := s.GetEffectiveSystemPrompt(initCtx)
+		config.Instruction = prompts.BuildSystemPromptWithTools(effectivePrompt, toolInfos)
 
 		config.ToolsConfig = adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
@@ -115,9 +143,6 @@ func (s *ChatState) InitAgent(ctx context.Context) error {
 		}
 		if err := os.MkdirAll(filepath.Join(s.LLMDir, "skills"), 0755); err != nil {
 			return fmt.Errorf("failed to create skills directory: %w", err)
-		}
-		if err := os.MkdirAll(filepath.Join(s.LLMDir, "tasks"), 0755); err != nil {
-			return fmt.Errorf("failed to create tasks directory: %w", err)
 		}
 
 		// Local Backend for Filesystem and others
@@ -157,14 +182,6 @@ func (s *ChatState) InitAgent(ctx context.Context) error {
 			return fmt.Errorf("failed to initialize skill middleware: %w", err)
 		}
 
-		planTaskMW, err := plantask.New(initCtx, &plantask.Config{
-			Backend: be,
-			BaseDir: filepath.Join(s.LLMDir, "tasks"),
-		})
-		if err != nil {
-			return fmt.Errorf("failed to initialize plantask middleware: %w", err)
-		}
-
 		loggingMW := &tools.LoggingMiddleware{
 			Debug: s.ToolsDebug,
 		}
@@ -176,7 +193,6 @@ func (s *ChatState) InitAgent(ctx context.Context) error {
 			loggingMW,
 			fsMW,
 			skillMW,
-			planTaskMW,
 		}
 	}
 
