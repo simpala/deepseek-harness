@@ -39,6 +39,7 @@ func HandleCommand(ctx context.Context, input string, state *ChatState, scanner 
 
 	case "/options":
 		fmt.Println("\n--- Available Commands ---")
+		fmt.Println("  /plan [off]            - Enable or disable plan mode")
 		fmt.Println("  /system <text|file.txt> - Set instructions")
 		fmt.Println("  /history <on|off>      - Toggle memory (default: on)")
 		fmt.Println("  /img <path> [prompt]   - Load image for one turn")
@@ -48,6 +49,16 @@ func HandleCommand(ctx context.Context, input string, state *ChatState, scanner 
 		fmt.Println("  /models                - Switch local model")
 		fmt.Println("  /openrouter            - Switch OpenRouter model")
 		fmt.Println("  /llm_dir <path>        - Set LLM working directory (default: ~/llm_dir)")
+		return true, false
+
+	case "/plan":
+		if len(parts) > 1 && strings.TrimSpace(strings.ToLower(parts[1])) == "off" {
+			state.SetPlanMode(false)
+			fmt.Println("📋 Plan mode disabled.")
+		} else {
+			state.SetPlanMode(true)
+			fmt.Println("📋 Plan mode enabled. Agent will explore and present a plan using exit_plan_mode.")
+		}
 		return true, false
 
 	case "/tools":
